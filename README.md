@@ -14,6 +14,8 @@ Paste a job description, keep your real CV, and get a tailored CV as a clean LaT
 
 Students can upload a PDF, a Word file (`.doc` or `.docx`) or a photo or scan (`.jpg`, `.png`), or paste text (e.g. from LinkedIn's "Save to PDF"), and the form is filled in for them to check. This is rule-based text parsing with no external service: `pdftotext` for PDFs, small built-in readers for `.docx` and old `.doc`, and `tesseract` OCR for pictures and scanned PDFs. The uploaded file is also kept in the browser (IndexedDB) so it is still there on the next visit, with "Open file", "Read it again" and "Remove file" buttons. Large photos are shrunk in the browser before upload.
 
+When the page has no server (for example on GitHub Pages) it reads and parses Word (`.docx`, `.doc`) files and pasted text right in the browser, using the same code as the server (`web/shared/`). PDFs use pdf.js and pictures / scanned PDFs use tesseract.js, downloaded from a CDN the first time they are needed (addresses in `web/config.js`, so they can be self-hosted). Tailoring and PDF download always need the server (LaTeX).
+
 Edits are done by changing the text directly in the form, then updating the preview.
 
 ## Run locally

@@ -171,27 +171,49 @@
     return file;
   }
 
+  // ---------- is there a server? If not, we read and parse the CV inside the browser ----------
+  let serverUp;
+  async function hasServer() {
+    if (serverUp === undefined) {
+      try { const r = await fetch(`${API}/health`, { cache: 'no-store' }); serverUp = !!(await r.json()).ok; } catch (e) { serverUp = false; }
+    }
+    return serverUp;
+  }
+  const noServerHint = () => (!API && /github\.io$/.test(location.hostname)
+    ? 'This page is not connected to a server yet, so it cannot do that. Your file is kept here.'
+    : 'Cannot reach the server. Check your connection and try again.');
+
+  hasServer().then((up) => { if (!up) $('readerNote').hidden = false; });
+
   // ---------- import (file or pasted text) ----------
   const importStatus = (msg, isError) => { const s = $('importStatus'); s.textContent = msg || ''; s.className = `status${isError ? ' error' : ''}`; };
   const confirmReplace = () => !profile.basics.name.trim() || confirm('This will replace the CV currently in the form. Continue?');
+  function applyImport(data) {
+    profile = Object.assign(EMPTY(), data.cv); save(PROFILE_KEY, profile); drawProfile();
+    const c = data.cv;
+    importStatus(`Filled in: ${c.experience.length} job(s), ${c.education.length} education, ${c.projects.length} project(s), ${c.skills.length} skills row(s). Please check every section below.`);
+    $('importWarnings').replaceChildren(...(data.warnings || []).map((w) => el('li', {}, w)));
+  }
   async function runImport(init, label) {
     importStatus(`Reading ${label}…`); $('importWarnings').replaceChildren();
     try {
       let res;
-      try { res = await fetch(`${API}/api/import`, { method: 'POST', ...init }); } catch (e) {
-        throw new Error(!API && /github\.io$/.test(location.hostname)
-          ? 'This page is not connected to a server yet, so it cannot read files. Your file is kept here, so you can read it once the server is connected.'
-          : 'Cannot reach the server. Your file is kept here. Check your connection and press "Read it again".');
-      }
+      try { res = await fetch(`${API}/api/import`, { method: 'POST', ...init }); } catch (e) { throw new Error(`${noServerHint()} Press "Read it again" to retry.`); }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not read that. Please try again.');
-      profile = Object.assign(EMPTY(), data.cv); save(PROFILE_KEY, profile); drawProfile();
-      const c = data.cv;
-      importStatus(`Filled in: ${c.experience.length} job(s), ${c.education.length} education, ${c.projects.length} project(s), ${c.skills.length} skills row(s). Please check every section below.`);
-      $('importWarnings').replaceChildren(...(data.warnings || []).map((w) => el('li', {}, w)));
+      applyImport(data);
+    } catch (e) { importStatus(e.message, true); }
+  }
+  // no server: read and parse right here in the browser
+  async function importLocal(file, label) {
+    importStatus(`Reading ${label}…`); $('importWarnings').replaceChildren();
+    try {
+      const text = await RT.local.readFileText(await prepareUpload(file), { onStatus: (m) => importStatus(m) });
+      applyImport(RT.parse.parseCvText(text));
     } catch (e) { importStatus(e.message, true); }
   }
   async function sendFile(file, name) {
+    if (!(await hasServer())) return importLocal(file, name);
     const body = await prepareUpload(file);
     if (body.size > MAX_FILE) return importStatus('That file is too big (limit 3 MB). Try a smaller file.', true);
     await runImport({ headers: { 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(name) }, body }, name);
@@ -210,10 +232,11 @@
     catch (e) { importStatus('Could not keep a copy of the file in this browser (private mode or full storage). Reading it anyway…'); }
     await sendFile(f, f.name);
   });
-  $('pasteBtn').addEventListener('click', () => {
+  $('pasteBtn').addEventListener('click', async () => {
     const text = $('pasteText').value;
     if (text.trim().length < 40) return importStatus('Please paste more of your CV text.', true);
     if (!confirmReplace()) return;
+    if (!(await hasServer())) { importStatus('Reading your text…'); try { return applyImport(RT.parse.parseCvText(text)); } catch (e) { return importStatus(e.message, true); } }
     runImport({ headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) }, 'your text');
   });
   drawFileCard();
@@ -221,7 +244,7 @@
   // ---------- API ----------
   async function api(path, body) {
     let res;
-    try { res = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error('Cannot reach the server. Check your connection and try again.'); }
+    try { res = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error(noServerHint()); }
     if (!res.ok) {
       let msg = 'Something went wrong. Please try again.';
       try { msg = (await res.json()).error || msg; } catch (e) { /* keep default */ }

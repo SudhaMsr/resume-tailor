@@ -43,6 +43,12 @@ test('reads text and bullets from a Word file', async () => {
   assert.match(text, /• Built dashboards & reports/);
 });
 
+test('bullets from a Word "List Bullet" style are kept', async () => {
+  const styled = (t) => `<w:p><w:pPr><w:pStyle w:val="ListBullet"/></w:pPr><w:r><w:t>${t}</w:t></w:r></w:p>`;
+  const buf = zip({ 'word/document.xml': `<?xml version="1.0"?><w:document xmlns:w="x"><w:body>${para('Jane Example')}${styled('Built dashboards for the team')}</w:body></w:document>` });
+  assert.match(await extractText(buf, 'cv.docx'), /• Built dashboards for the team/);
+});
+
 test('Word CV with a different layout is parsed into sections', async () => {
   const file = docx([
     'Sam Student', 'sam@example.com | +44 7700 900123 | linkedin.com/in/samstudent', 'London, UK',
