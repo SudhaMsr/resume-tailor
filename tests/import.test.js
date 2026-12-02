@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { extractText } = require('../server/extract');
+const { extractText, kindOf } = require('../server/extract');
+const { hasTesseract } = require('../server/ocr');
 const { parseCvText } = require('../server/parse');
 const { compileCv } = require('../server/compile');
 
@@ -81,10 +82,45 @@ test('pasted text works and missing sections give warnings', () => {
   assert.ok(r.warnings.length > 0);
 });
 
-test('rejects non-CV files and old .doc files', async () => {
-  await assert.rejects(() => extractText(Buffer.from('hello hello hello hello hello hello hello hello hello'), 'a.bin'), /PDF or Word/);
-  const olddoc = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(100)]);
-  await assert.rejects(() => extractText(olddoc, 'a.doc'), /\.docx/);
+test('rejects non-CV files and damaged .doc files', async () => {
+  await assert.rejects(() => extractText(Buffer.from('hello hello hello hello hello hello hello hello hello'), 'a.bin'), /PDF, Word/);
+  const olddoc = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(600)]);
+  await assert.rejects(() => extractText(olddoc, 'a.doc'), /damaged/);
+});
+
+const fixture = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name));
+
+test('recognises PDF, Word, old Word and picture files by their content, not their name', () => {
+  assert.strictEqual(kindOf(fixture('sample-cv.doc'), 'cv.bin'), 'doc');
+  assert.strictEqual(kindOf(fixture('sample-cv.jpg'), 'cv.bin'), 'jpg');
+  assert.strictEqual(kindOf(fixture('scanned-cv.pdf'), 'cv.bin'), 'pdf');
+  assert.strictEqual(kindOf(Buffer.from('89504e470d0a1a0a0000', 'hex'), 'cv.bin'), 'png');
+});
+
+test('old Word (.doc) CV is read, with its bullets, and parsed into sections', async () => {
+  const text = await extractText(fixture('sample-cv.doc'), 'cv.doc');
+  assert.match(text, /• Built a dashboard that three teams used/);
+  const { cv } = parseCvText(text);
+  assert.strictEqual(cv.basics.name, 'Sam Student');
+  assert.strictEqual(cv.basics.email, 'sam@example.com');
+  assert.strictEqual(cv.experience[0].role, 'Data Analyst Intern');
+  assert.strictEqual(cv.experience[0].bullets.length, 2);
+  assert.strictEqual(cv.education.length, 1);
+});
+
+test('a JPG photo of a CV is read by OCR and parsed', { skip: !hasPdftotext }, async (t) => {
+  if (!(await hasTesseract())) return t.skip('tesseract not installed');
+  const { cv } = parseCvText(await extractText(fixture('sample-cv.jpg'), 'cv.jpg'));
+  assert.strictEqual(cv.basics.name, 'Sam Student');
+  assert.strictEqual(cv.basics.email, 'sam@example.com');
+  assert.strictEqual(cv.experience[0].bullets.length, 2);
+});
+
+test('a scanned PDF (no text layer) falls back to OCR', { skip: !hasPdftotext }, async (t) => {
+  if (!(await hasTesseract())) return t.skip('tesseract not installed');
+  const { cv } = parseCvText(await extractText(fixture('scanned-cv.pdf'), 'scan.pdf'));
+  assert.strictEqual(cv.basics.name, 'Sam Student');
+  assert.strictEqual(cv.education.length, 1);
 });
 
 test('PDF made by our own template round-trips', { skip: !hasPdftotext }, async () => {

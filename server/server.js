@@ -6,7 +6,7 @@ const { compileCv, FULL_FONTS } = require('./compile');
 const { tailorCv } = require('./tailor');
 const { sanitizeCv } = require('./validate');
 const { cvFileName } = require('./render');
-const { extractText } = require('./extract');
+const { extractText, kindOf } = require('./extract');
 const { parseCvText } = require('./parse');
 const { buildPrep } = require('./interview');
 
@@ -71,7 +71,7 @@ function readRaw(req, limit) {
   });
 }
 
-// Upload (PDF/DOCX as raw bytes) or pasted text (JSON {text}) -> CV for the student to review.
+// Upload (PDF, DOC/DOCX or JPG/PNG as raw bytes) or pasted text (JSON {text}) -> CV for the student to review.
 async function handleImport(req, res) {
   const isJson = String(req.headers['content-type'] || '').startsWith('application/json');
   let text; let buf; let filename = '';
@@ -86,7 +86,7 @@ async function handleImport(req, res) {
   const result = await gate(async () => {
     if (text === undefined) text = await extractText(buf, filename);
     let r = parseCvText(text);
-    if (buf && r.noSections) { try { const raw = await extractText(buf, filename, { layout: false }); const r2 = parseCvText(raw); if (!r2.noSections) r = r2; } catch (e) { /* keep first result */ } }
+    if (buf && r.noSections && kindOf(buf, filename) === 'pdf') { try { const raw = await extractText(buf, filename, { layout: false }); const r2 = parseCvText(raw); if (!r2.noSections) r = r2; } catch (e) { /* keep first result */ } }
     return r;
   });
   return json(res, 200, { cv: sanitizeCv(result.cv), warnings: result.warnings });

@@ -103,16 +103,86 @@
   drawProfile();
 
   $('loadSample').addEventListener('click', () => { profile = SAMPLE(); save(PROFILE_KEY, profile); drawProfile(); });
-  $('clearProfile').addEventListener('click', () => { if (confirm('Clear your saved CV from this browser?')) { profile = EMPTY(); save(PROFILE_KEY, profile); drawProfile(); } });
+  $('clearProfile').addEventListener('click', async () => { if (confirm('Clear your saved CV and uploaded file from this browser?')) { profile = EMPTY(); save(PROFILE_KEY, profile); drawProfile(); await fileStore.del(); drawFileCard(); } });
+
+  // ---------- the uploaded CV file is kept in this browser (IndexedDB) ----------
+  const FILE_DB = 'rt.files'; const FILE_KEY = 'cv';
+  const idb = (mode, fn) => new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('no storage'));
+    const open = indexedDB.open(FILE_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('files');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('files', mode);
+      const req = fn(tx.objectStore('files'));
+      tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
+      tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+  const fileStore = {
+    get: () => idb('readonly', (st) => st.get(FILE_KEY)).catch(() => null),
+    put: (rec) => idb('readwrite', (st) => st.put(rec, FILE_KEY)),
+    del: () => idb('readwrite', (st) => st.delete(FILE_KEY)).catch(() => {}),
+  };
+
+  const ALLOWED = /\.(pdf|docx?|jpe?g|png)$/i;
+  const isImage = (f) => /^image\/(jpeg|png)$/.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
+  const kindLabel = (f) => (/\.pdf$/i.test(f.name) ? 'PDF' : /\.docx?$/i.test(f.name) ? 'Word' : 'Picture');
+  const sizeLabel = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const MAX_FILE = 3 * 1024 * 1024;       // what the server reads
+  const MAX_PICK = 15 * 1024 * 1024;      // pictures are shrunk before sending, so allow big phone photos
+
+  let openedUrl = null;
+  async function drawFileCard() {
+    const box = $('savedFile');
+    const rec = await fileStore.get();
+    box.replaceChildren();
+    box.hidden = !rec;
+    if (!rec) return;
+    box.append(
+      el('div', {}, el('strong', {}, rec.name), el('span', { class: 'hint' }, ` · ${rec.kind} · ${sizeLabel(rec.size)} · added ${new Date(rec.savedAt).toLocaleDateString()}`)),
+      el('p', { class: 'hint' }, 'Your file is kept in this browser, so it is still here when you come back.'),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'small ghost', onclick: () => {
+          if (openedUrl) URL.revokeObjectURL(openedUrl);
+          openedUrl = URL.createObjectURL(rec.blob);
+          const a = el('a', { href: openedUrl, download: rec.name, target: '_blank', rel: 'noopener' });
+          document.body.append(a); a.click(); a.remove();
+        } }, 'Open file'),
+        el('button', { type: 'button', class: 'small ghost', onclick: () => importStored(rec) }, 'Read it again'),
+        el('button', { type: 'button', class: 'small danger', onclick: async () => { await fileStore.del(); drawFileCard(); importStatus(''); } }, 'Remove file')));
+  }
+
+  // Shrink big photos so they fit the server limit. Text stays readable at about 2200 px.
+  async function prepareUpload(file) {
+    if (!isImage(file)) return file;
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && file.size <= 2.5 * 1024 * 1024) return file;
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+      for (const q of [0.85, 0.7, 0.55]) {
+        const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+        if (blob && blob.size <= MAX_FILE) return blob;
+      }
+    } catch (e) { /* fall through and send the original */ }
+    return file;
+  }
 
   // ---------- import (file or pasted text) ----------
   const importStatus = (msg, isError) => { const s = $('importStatus'); s.textContent = msg || ''; s.className = `status${isError ? ' error' : ''}`; };
+  const confirmReplace = () => !profile.basics.name.trim() || confirm('This will replace the CV currently in the form. Continue?');
   async function runImport(init, label) {
-    if (profile.basics.name.trim() && !confirm('This will replace the CV currently in the form. Continue?')) return;
     importStatus(`Reading ${label}…`); $('importWarnings').replaceChildren();
     try {
       let res;
-      try { res = await fetch(`${API}/api/import`, { method: 'POST', ...init }); } catch (e) { throw new Error('Cannot reach the server. Check your connection and try again.'); }
+      try { res = await fetch(`${API}/api/import`, { method: 'POST', ...init }); } catch (e) {
+        throw new Error(!API && /github\.io$/.test(location.hostname)
+          ? 'This page is not connected to a server yet, so it cannot read files. Your file is kept here, so you can read it once the server is connected.'
+          : 'Cannot reach the server. Your file is kept here. Check your connection and press "Read it again".');
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not read that. Please try again.');
       profile = Object.assign(EMPTY(), data.cv); save(PROFILE_KEY, profile); drawProfile();
@@ -121,18 +191,32 @@
       $('importWarnings').replaceChildren(...(data.warnings || []).map((w) => el('li', {}, w)));
     } catch (e) { importStatus(e.message, true); }
   }
+  async function sendFile(file, name) {
+    const body = await prepareUpload(file);
+    if (body.size > MAX_FILE) return importStatus('That file is too big (limit 3 MB). Try a smaller file.', true);
+    await runImport({ headers: { 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(name) }, body }, name);
+  }
+  async function importStored(rec) { if (confirmReplace()) await sendFile(rec.blob, rec.name); }
+
   $('cvFile').addEventListener('change', async (ev) => {
     const f = ev.target.files && ev.target.files[0];
-    if (!f) return;
-    if (f.size > 3 * 1024 * 1024) { importStatus('That file is too big (limit 3 MB).', true); ev.target.value = ''; return; }
-    await runImport({ headers: { 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(f.name) }, body: f }, f.name);
     ev.target.value = '';
+    if (!f) return;
+    if (!ALLOWED.test(f.name)) return importStatus('Please choose a PDF, Word (.doc or .docx) or picture (.jpg or .png) file.', true);
+    if (f.size > (isImage(f) ? MAX_PICK : MAX_FILE)) return importStatus(`That file is too big (limit ${isImage(f) ? 15 : 3} MB).`, true);
+    if (!confirmReplace()) return;
+    // keep the file first, so it stays even if reading it fails
+    try { await fileStore.put({ name: f.name, kind: kindLabel(f), size: f.size, savedAt: Date.now(), blob: f }); await drawFileCard(); }
+    catch (e) { importStatus('Could not keep a copy of the file in this browser (private mode or full storage). Reading it anyway…'); }
+    await sendFile(f, f.name);
   });
   $('pasteBtn').addEventListener('click', () => {
     const text = $('pasteText').value;
     if (text.trim().length < 40) return importStatus('Please paste more of your CV text.', true);
+    if (!confirmReplace()) return;
     runImport({ headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) }, 'your text');
   });
+  drawFileCard();
 
   // ---------- API ----------
   async function api(path, body) {
