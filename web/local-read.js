@@ -1,7 +1,7 @@
 'use strict';
 // Reads a CV file entirely inside the browser, so autofill works without a server and the file
-// never leaves the computer. Handles Word (.docx), old Word (.doc) and plain text.
-// PDFs and pictures need extra readers (see readFileText), so for now they need the server.
+// never leaves the computer. Word (.docx), old Word (.doc) and text use our own code. PDFs use pdf.js
+// and pictures / scanned PDFs use tesseract.js; both are downloaded on demand (see config.js).
 (function (root) {
   const RT = root.RT;
   const MAX_TEXT = 60000;
@@ -34,21 +34,89 @@
 
   const clean = (t) => String(t).replace(/\r/g, '').replace(/ /g, ' ').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, MAX_TEXT);
 
-  const NEEDS_READER = 'Reading PDFs and pictures needs the server, and this page is not connected to one yet. Your file is kept here. For now, save your CV as a Word file (.docx) and upload that, or paste your CV text.';
+  const READER_FAIL = 'Could not load the PDF and picture reader. Check your internet connection and try again, or paste your CV text.';
 
-  async function readFileText(file) {
+  // ---- on-demand libraries ----
+  let pdfjsP; let tessP;
+  function loadPdfjs() {
+    if (!pdfjsP) {
+      pdfjsP = import(`${root.PDFJS_BASE}/pdf.min.mjs`).then((m) => { m.GlobalWorkerOptions.workerSrc = `${root.PDFJS_BASE}/pdf.worker.min.mjs`; return m; })
+        .catch(() => { pdfjsP = null; throw fail(READER_FAIL); });
+    }
+    return pdfjsP;
+  }
+  function loadTesseract() {
+    if (root.Tesseract) return Promise.resolve(root.Tesseract);
+    if (!tessP) {
+      tessP = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = root.TESSERACT_URL; s.async = true;
+        s.onload = () => (root.Tesseract ? resolve(root.Tesseract) : reject(new Error('missing')));
+        s.onerror = () => reject(new Error('load'));
+        document.head.append(s);
+      }).catch(() => { tessP = null; throw fail(READER_FAIL); });
+    }
+    return tessP;
+  }
+  async function ocrWorker() {
+    const T = await loadTesseract();
+    const w = await T.createWorker('eng');
+    await w.setParameters({ tessedit_pageseg_mode: '4' });   // one column of text, like a CV
+    return w;
+  }
+
+  async function imageText(blob, onStatus) {
+    onStatus('Loading the picture reader (first time only, about 10 MB)…');
+    const w = await ocrWorker();
+    try { onStatus('Reading the text in your picture…'); return (await w.recognize(blob)).data.text; }
+    catch (e) { throw fail('Could not read the text in that picture. Try a sharper, straight-on photo, or paste the text instead.'); }
+    finally { await w.terminate().catch(() => {}); }
+  }
+
+  async function pdfText(bytes, onStatus) {
+    onStatus('Loading the PDF reader (first time only)…');
+    const pdfjs = await loadPdfjs();
+    let doc;
+    try { doc = await pdfjs.getDocument({ data: bytes.slice() }).promise; } catch (e) {
+      throw fail(e && e.name === 'PasswordException' ? 'That PDF is password protected. Remove the password, or paste the text instead.' : 'Could not read that PDF. Export a normal PDF, or paste the text instead.');
+    }
+    onStatus('Reading your PDF…');
+    const pages = [];
+    for (let p = 1; p <= Math.min(doc.numPages, 6); p++) pages.push(RT.pdftext.itemsToText((await (await doc.getPage(p)).getTextContent()).items));
+    const text = pages.join('\n');
+    if (clean(text).trim().length >= 40) return text;
+    // no text layer: it is a scan, so read the first pages as pictures
+    onStatus('This PDF is a scan. Loading the picture reader (first time only, about 10 MB)…');
+    const w = await ocrWorker();
+    try {
+      const out = [];
+      for (let p = 1; p <= Math.min(doc.numPages, 3); p++) {
+        const page = await doc.getPage(p); const viewport = page.getViewport({ scale: 2 });
+        const canvas = document.createElement('canvas'); canvas.width = viewport.width; canvas.height = viewport.height;
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        onStatus(`Reading page ${p} of your scan…`);
+        out.push((await w.recognize(canvas)).data.text);
+      }
+      return out.join('\n');
+    } catch (e) { throw fail('Could not read that scanned PDF. Export a normal PDF, or paste the text instead.'); }
+    finally { await w.terminate().catch(() => {}); }
+  }
+
+  async function readFileText(file, opts = {}) {
+    const onStatus = opts.onStatus || (() => {});
     if (file.size > 3 * 1024 * 1024) throw fail('That file is too big (limit 3 MB).');
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (!bytes.length) throw fail('That file is empty.');
     const kind = kindOf(bytes, file.name);
     if (!kind) throw fail('Please upload a PDF, Word (.doc or .docx) or picture (.jpg or .png) file.');
-    if (kind === 'pdf' || kind === 'jpg' || kind === 'png') throw fail(NEEDS_READER, { needsServer: true });
     let text;
-    if (kind === 'docx') text = await RT.docx.docxToText(bytes, inflateRaw);
+    if (kind === 'pdf') text = await pdfText(bytes, onStatus);
+    else if (kind === 'jpg' || kind === 'png') text = await imageText(file, onStatus);
+    else if (kind === 'docx') text = await RT.docx.docxToText(bytes, inflateRaw);
     else if (kind === 'doc') text = RT.doc.docToText(bytes);
     else text = new TextDecoder().decode(bytes);
     text = clean(text);
-    if (text.trim().length < 40) throw fail('I could not find any text in that file. Try pasting the text instead.');
+    if (text.trim().length < 40) throw fail('I could not find any text in that file. If the picture is blurry, paste the text instead.');
     return text;
   }
 

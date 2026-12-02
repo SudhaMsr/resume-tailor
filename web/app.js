@@ -183,6 +183,8 @@
     ? 'This page is not connected to a server yet, so it cannot do that. Your file is kept here.'
     : 'Cannot reach the server. Check your connection and try again.');
 
+  hasServer().then((up) => { if (!up) $('readerNote').hidden = false; });
+
   // ---------- import (file or pasted text) ----------
   const importStatus = (msg, isError) => { const s = $('importStatus'); s.textContent = msg || ''; s.className = `status${isError ? ' error' : ''}`; };
   const confirmReplace = () => !profile.basics.name.trim() || confirm('This will replace the CV currently in the form. Continue?');
@@ -205,7 +207,10 @@
   // no server: read and parse right here in the browser
   async function importLocal(file, label) {
     importStatus(`Reading ${label}…`); $('importWarnings').replaceChildren();
-    try { applyImport(RT.parse.parseCvText(await RT.local.readFileText(file))); } catch (e) { importStatus(e.message, true); }
+    try {
+      const text = await RT.local.readFileText(await prepareUpload(file), { onStatus: (m) => importStatus(m) });
+      applyImport(RT.parse.parseCvText(text));
+    } catch (e) { importStatus(e.message, true); }
   }
   async function sendFile(file, name) {
     if (!(await hasServer())) return importLocal(file, name);

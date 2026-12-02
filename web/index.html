@@ -47,6 +47,7 @@
           <input type="file" id="cvFile" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png">
         </label>
         <p class="hint">PDF, Word (.doc, .docx) or a photo or scan (.jpg, .png). We read your file and fill in the form below. Check it before you tailor. Max 3 MB (photos can be larger, we shrink them).</p>
+        <p id="readerNote" class="hint" hidden>No server here, so your file is read inside your browser and does not leave your computer. The first time you upload a PDF or picture, a reader (about 10 MB) is downloaded from a public CDN.</p>
         <div id="savedFile" class="savedfile" hidden></div>
         <details class="group">
           <summary>LinkedIn, or paste your CV text instead</summary>
@@ -149,6 +150,7 @@
   <script src="shared/parse.js"></script>
   <script src="shared/docx.js"></script>
   <script src="shared/doc.js"></script>
+  <script src="shared/pdftext.js"></script>
   <script src="local-read.js"></script>
   <script src="app.js"></script>
   <script src="tracker.js"></script>
