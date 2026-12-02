@@ -160,6 +160,12 @@ function parseExperience(lines, warnings) {
       if (!location && /^[\p{L}.' -]+(,\s*[\p{L}.' -]+)+$|^remote$/iu.test(it)) { location = it; continue; }
       if (!role) role = it; else if (!company) company = it;
     }
+    // "Acme Test Ltd, London" on one line is company + place, not just a place: split it when no company was found
+    if (role && !company && /,/.test(location)) {
+      const at = location.lastIndexOf(',');
+      const left = clean(location.slice(0, at)); const right = clean(location.slice(at + 1));
+      if (left.split(/\s+/).length >= 2 && right) { company = left; location = right; }
+    }
     return { role, company, location, dates, type, bullets: joinBullets(body).slice(0, 12) };
   });
 }

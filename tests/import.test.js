@@ -82,6 +82,13 @@ test('nothing is invented: every imported line comes from the file', async () =>
   for (const t of [cv.experience[0].role, cv.experience[0].company, ...cv.experience[0].bullets]) assert.ok(source.includes(t), `not in source: ${t}`);
 });
 
+test('"Company, City" on one line is split into company and location', () => {
+  const { cv } = parseCvText(['Sam Student', 'Experience', 'Junior Analyst', 'Acme Test Ltd, London', 'Jan 2024 - Aug 2024', '- Built weekly reports', 'Education', 'University of Testing', 'BSc Computer Science', 'Sep 2021 - Jun 2024'].join('\n'));
+  assert.strictEqual(cv.experience[0].role, 'Junior Analyst');
+  assert.strictEqual(cv.experience[0].company, 'Acme Test Ltd');
+  assert.strictEqual(cv.experience[0].location, 'London');
+});
+
 test('pasted text works and missing sections give warnings', () => {
   const r = parseCvText('Just some words with no headings at all, and nothing else to find here.');
   assert.ok(r.noSections);

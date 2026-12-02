@@ -243,6 +243,10 @@
 
   // ---------- API ----------
   async function api(path, body) {
+    // no server (GitHub Pages): say so plainly instead of a vague "something went wrong"
+    if (!(await hasServer())) throw new Error(!API && /github\.io$/.test(location.hostname)
+      ? 'Tailoring and the PDF need the server, and this page is not connected to one yet. Your CV above is filled in and saved in this browser, so nothing is lost.'
+      : noServerHint());
     let res;
     try { res = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error(noServerHint()); }
     if (!res.ok) {
