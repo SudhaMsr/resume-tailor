@@ -12,13 +12,13 @@ Paste a job description, keep your real CV, and get a tailored CV as a clean LaT
 4. Shows a job-match score and the job keywords the CV does not mention, so the student can
    add them if they are true. It never writes claims of its own, so it cannot invent anything.
 
-Students can upload a PDF or Word CV (or paste text, e.g. from LinkedIn's "Save to PDF") and the form is filled in for them to check. This is rule-based text parsing (`pdftotext` and a small DOCX reader), with no external service.
+Students can upload a PDF, a Word file (`.doc` or `.docx`) or a photo or scan (`.jpg`, `.png`), or paste text (e.g. from LinkedIn's "Save to PDF"), and the form is filled in for them to check. This is rule-based text parsing with no external service: `pdftotext` for PDFs, small built-in readers for `.docx` and old `.doc`, and `tesseract` OCR for pictures and scanned PDFs. The uploaded file is also kept in the browser (IndexedDB) so it is still there on the next visit, with "Open file", "Read it again" and "Remove file" buttons. Large photos are shrunk in the browser before upload.
 
 Edits are done by changing the text directly in the form, then updating the preview.
 
 ## Run locally
 
-Needs Node 22, `pdftotext` (poppler-utils) for PDF import, and a TeX Live install (`pdflatex`; plus `lato` and `fontawesome5` for the exact look).
+Needs Node 22, `pdftotext` (poppler-utils) for PDF import, `tesseract-ocr` for picture and scanned-PDF import (optional: without it those uploads show a clear message), and a TeX Live install (`pdflatex`; plus `lato` and `fontawesome5` for the exact look).
 
 ```sh
 npm test
